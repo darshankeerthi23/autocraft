@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AutoCraft — AI-Powered QA Automation Platform
 
-## Getting Started
-
-First, run the development server:
+## Quick Start
 
 ```bash
+cd autocraft
+npm install
+
+# Copy env and set your Neon credentials
+cp .env.example .env
+# Edit .env → set DATABASE_URL and DIRECT_URL
+
+# Prisma setup
+npm run prisma:generate
+npm run prisma:migrate    # or: npm run prisma:push (for first-time Neon setup)
+npm run prisma:seed
+
+# Run
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) — login with `admin@autocraft.dev` / `admin123`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Environment Variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | Description |
+|----------|-------------|
+| `DATABASE_URL` | Neon **pooled** connection string (may contain `-pooler` in hostname) |
+| `DIRECT_URL` | Neon **direct** connection string (**must NOT** contain `-pooler`). Required for migrations. |
+| `AI_PROVIDER` | `mock` \| `openai` \| `anthropic` |
+| `JWT_SECRET` | Random 64-char hex string |
 
-## Learn More
+## Running from Repo Root
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm --prefix autocraft run prisma:generate
+npm --prefix autocraft run prisma:migrate
+npm --prefix autocraft run dev
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Prisma Scripts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Script | Purpose |
+|--------|---------|
+| `npm run prisma:generate` | Generate Prisma Client types |
+| `npm run prisma:migrate` | Create & apply migrations (uses `DIRECT_URL`) |
+| `npm run prisma:deploy` | Apply existing migrations (production) |
+| `npm run prisma:push` | Push schema to DB without migration files |
+| `npm run prisma:seed` | Seed database with demo data |
+| `npm run prisma:studio` | Open Prisma Studio GUI |
 
-## Deploy on Vercel
+## Troubleshooting
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Migration fails with connection error
+- Confirm `DIRECT_URL` host does **not** contain `-pooler`
+- Neon requires direct (non-pooled) connections for migrations
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### `Error: P1012 — datasource url not supported`
+- You are running Prisma **v7** CLI instead of v6
+- Delete any root-level `node_modules/` and `package.json` that install Prisma v7
+- Run `npx prisma --version` from inside `autocraft/` — it must show `6.x`
+
+### Schema not found
+- All prisma scripts include `--schema=./prisma/schema.prisma`
+- Always run from inside the `autocraft/` directory, or use `npm --prefix autocraft run ...`
+
+## Tech Stack
+
+- **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind CSS
+- **Database:** PostgreSQL (Neon) + Prisma v6
+- **AI:** Provider abstraction (Mock / OpenAI / Anthropic)
+- **Auth:** JWT with cookie sessions (jose)
+- **Workflow:** React Flow canvas

@@ -1,26 +1,112 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: 222.2 84% 4.9%;
+  --foreground: 210 40% 98%;
+  --card: 222.2 84% 6.9%;
+  --card-foreground: 210 40% 98%;
+  --popover: 222.2 84% 6.9%;
+  --popover-foreground: 210 40% 98%;
+  --primary: 217.2 91.2% 59.8%;
+  --primary-foreground: 222.2 47.4% 11.2%;
+  --secondary: 217.2 32.6% 17.5%;
+  --secondary-foreground: 210 40% 98%;
+  --muted: 217.2 32.6% 17.5%;
+  --muted-foreground: 215 20.2% 65.1%;
+  --accent: 217.2 32.6% 17.5%;
+  --accent-foreground: 210 40% 98%;
+  --destructive: 0 62.8% 30.6%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 217.2 32.6% 17.5%;
+  --input: 217.2 32.6% 17.5%;
+  --ring: 224.3 76.3% 48%;
+  --radius: 0.75rem;
+  --success: 142 76% 36%;
+  --warning: 38 92% 50%;
+  --info: 199 89% 48%;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  border-color: hsl(var(--border));
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+/* ─── Custom Scrollbar ────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: hsl(var(--background));
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted));
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground));
+}
+
+/* ─── Utility Animations ──────────────────────────────────── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 0 0 hsla(var(--primary), 0.4); }
+  50% { box-shadow: 0 0 12px 4px hsla(var(--primary), 0.15); }
+}
+
+.animate-fade-in { animation: fadeIn 0.3s ease-out; }
+.animate-slide-in { animation: slideIn 0.3s ease-out; }
+.animate-pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+
+/* ─── Glass Morphism ──────────────────────────────────────── */
+.glass {
+  background: hsla(var(--card), 0.7);
+  backdrop-filter: blur(12px);
+  border: 1px solid hsla(var(--border), 0.5);
+}
+
+/* ─── Status Badges ───────────────────────────────────────── */
+.badge-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.badge-draft { background: hsla(var(--muted), 0.5); color: hsl(var(--muted-foreground)); }
+.badge-in-review { background: hsla(var(--info), 0.15); color: hsl(var(--info)); }
+.badge-accepted { background: hsla(var(--success), 0.15); color: hsl(var(--success)); }
+.badge-rejected { background: hsla(0, 62.8%, 30.6%, 0.15); color: hsl(0, 62.8%, 60%); }
+.badge-needs-rework { background: hsla(var(--warning), 0.15); color: hsl(var(--warning)); }
+.badge-running { background: hsla(var(--primary), 0.15); color: hsl(var(--primary)); }
+.badge-passed { background: hsla(var(--success), 0.15); color: hsl(var(--success)); }
+.badge-failed { background: hsla(0, 62.8%, 30.6%, 0.15); color: hsl(0, 62.8%, 60%); }
+.badge-pending { background: hsla(var(--muted), 0.5); color: hsl(var(--muted-foreground)); }
+.badge-completed { background: hsla(var(--success), 0.2); color: hsl(var(--success)); }
+
+/* ─── React Flow Overrides ────────────────────────────────── */
+.react-flow__node {
+  border-radius: var(--radius);
+  font-size: 0.8125rem;
+}
+.react-flow__edge-text {
+  font-size: 0.6875rem;
+}
+.react-flow__background {
+  background: hsl(var(--background)) !important;
 }
