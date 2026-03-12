@@ -99,6 +99,22 @@ export const ReviewTestCaseSchema = z.object({
 });
 export type ReviewTestCaseInput = z.infer<typeof ReviewTestCaseSchema>;
 
+export const UpdateTestCaseSchema = z.object({
+    title: z.string().min(1).optional(),
+    description: z.string().optional(),
+    preconditions: z.string().optional(),
+    steps: z.array(z.object({
+        stepNumber: z.number(),
+        action: z.string(),
+        testData: z.string(),
+        expectedResult: z.string(),
+    })).optional(),
+    expectedResult: z.string().optional(),
+    priority: z.enum(['high', 'medium', 'low']).optional(),
+    tags: z.array(z.string()).optional(),
+});
+export type UpdateTestCaseInput = z.infer<typeof UpdateTestCaseSchema>;
+
 // ─── Locators ──────────────────────────────────────────────
 
 export const ExtractLocatorsSchema = z.object({

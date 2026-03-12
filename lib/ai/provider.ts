@@ -225,6 +225,7 @@ export const GeneratedTestCaseSchema = z.object({
     ruleCoverage: z.array(z.string()),
     priority: z.enum(['high', 'medium', 'low']),
     scenarioId: z.string(),
+    scenarioCode: z.string(),
     confidence: z.number(),
 });
 export type GeneratedTestCase = z.infer<typeof GeneratedTestCaseSchema>;

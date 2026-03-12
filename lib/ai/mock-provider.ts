@@ -450,6 +450,7 @@ export class MockProvider implements AIProvider {
                 ruleCoverage: ['BR-03: Required Fields'],
                 priority: 'high',
                 scenarioId: 'SCN-001',
+                scenarioCode: 'SCN-001',
                 confidence: 0.97,
             },
             {
@@ -466,6 +467,7 @@ export class MockProvider implements AIProvider {
                 ruleCoverage: ['BR-01: Unique Email'],
                 priority: 'high',
                 scenarioId: 'SCN-002',
+                scenarioCode: 'SCN-002',
                 confidence: 0.98,
             },
             {
@@ -483,6 +485,7 @@ export class MockProvider implements AIProvider {
                 ruleCoverage: ['bva'],
                 priority: 'high',
                 scenarioId: 'SCN-001',
+                scenarioCode: 'SCN-001',
                 confidence: 0.95,
             },
             {
@@ -499,6 +502,7 @@ export class MockProvider implements AIProvider {
                 ruleCoverage: ['required-fields', 'negative'],
                 priority: 'high',
                 scenarioId: 'SCN-002',
+                scenarioCode: 'SCN-002',
                 confidence: 0.97,
             },
             {
@@ -517,6 +521,7 @@ export class MockProvider implements AIProvider {
                 ruleCoverage: ['error-bundling', 'negative', 'required-fields'],
                 priority: 'medium',
                 scenarioId: 'SCN-002',
+                scenarioCode: 'SCN-002',
                 confidence: 0.92,
             },
         ];
