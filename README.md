@@ -1,5 +1,13 @@
 # AutoCraft — AI-Powered QA Automation Platform
 
+## Features
+
+- **Intake**: Import Document of Understandings (DOUs) via URL or direct file upload.
+- **Requirements & Scenarios**: Auto-extract requirements and generate AI-driven test scenarios.
+- **Approval-Gated Pipeline**: Granular control over UI/API test cases with scenario approval constraints.
+- **Workflow & Rework**: Stateful tracking of QA artifacts through generation, review, and rework cycles.
+- **Workspaces**: Multi-project management and settings per project.
+
 ## Quick Start
 
 ```bash

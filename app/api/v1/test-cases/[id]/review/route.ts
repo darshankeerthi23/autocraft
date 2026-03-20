@@ -23,15 +23,32 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
 
         const updated = await prisma.testCase.update({ where: { id }, data: { status, version: { increment: 1 } } });
 
-        const reviewTask = await prisma.reviewTask.findFirst({ where: { artifactId: id, artifactType: 'TEST_CASE' } });
-        if (reviewTask) {
+        // Upsert ReviewTask + persist comment + decision
+        let reviewTask = await prisma.reviewTask.findFirst({ where: { artifactId: id, artifactType: 'TEST_CASE' } });
+        if (!reviewTask) {
+            reviewTask = await prisma.reviewTask.create({
+                data: { projectId: tc.projectId, artifactType: 'TEST_CASE', artifactId: id, status, reviewerId: user.userId },
+            });
+        } else {
             await prisma.reviewTask.update({ where: { id: reviewTask.id }, data: { status, reviewerId: user.userId } });
-            if (comment) {
-                await prisma.reviewComment.create({ data: { reviewTaskId: reviewTask.id, authorId: user.userId, content: comment } });
-            }
         }
 
-        return successResponse({ testCase: updated });
+        if (comment) {
+            await prisma.reviewComment.create({ data: { reviewTaskId: reviewTask.id, authorId: user.userId, content: comment } });
+        }
+        // Create DecisionHistory (was missing in original)
+        await prisma.decisionHistory.create({ data: { reviewTaskId: reviewTask.id, decision: status, reason: comment || null } });
+
+        // Fetch latest NEEDS_REWORK comment from DecisionHistory
+        const latestNeedsRework = await prisma.decisionHistory.findFirst({
+            where: { reviewTaskId: reviewTask.id, decision: 'NEEDS_REWORK' },
+            orderBy: { createdAt: 'desc' },
+        });
+
+        return successResponse({
+            testCase: updated,
+            latestNeedsReworkComment: latestNeedsRework?.reason || null,
+        });
     } catch (error) {
         return errorResponse(error);
     }

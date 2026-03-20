@@ -85,6 +85,19 @@ export const ReviewScenarioSchema = z.object({
 });
 export type ReviewScenarioInput = z.infer<typeof ReviewScenarioSchema>;
 
+export const UpdateScenarioSchema = z.object({
+    title: z.string().min(1).optional(),
+    description: z.string().optional(),
+    expectedResult: z.string().optional(),
+    steps: z.array(z.object({
+        stepNumber: z.number(),
+        action: z.string(),
+        expectedResult: z.string(),
+    })).optional(),
+    tags: z.array(z.string()).optional(),
+});
+export type UpdateScenarioInput = z.infer<typeof UpdateScenarioSchema>;
+
 // ─── Test Cases ────────────────────────────────────────────
 
 export const GenerateTestCasesSchema = z.object({

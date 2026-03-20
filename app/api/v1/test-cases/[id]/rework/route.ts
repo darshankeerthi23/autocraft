@@ -2,7 +2,6 @@ import { NextRequest } from 'next/server';
 import prisma from '@/lib/db';
 import { requireAuth } from '@/lib/auth/jwt';
 import { getAIProvider } from '@/lib/ai';
-import { GeneratedTestCaseSchema } from '@/lib/ai/provider';
 import { successResponse, errorResponse } from '@/lib/utils/api-response';
 import { AppError } from '@/lib/errors/app-error';
 import { z } from 'zod';
@@ -26,14 +25,20 @@ const ReworkResponseSchema = z.object({
     }),
 });
 
+const ReworkRequestSchema = z.object({
+    extraInstructions: z.string().optional(),
+});
+
 /**
  * POST /api/v1/test-cases/:id/rework
- * Regenerate test case content using latest review comment as guidance.
+ * Regenerate test case content using latest NEEDS_REWORK decision comment.
  */
 export async function POST(req: NextRequest, { params }: RouteParams) {
     try {
         await requireAuth();
         const { id } = await params;
+        const body = await req.json();
+        const { extraInstructions } = ReworkRequestSchema.parse(body);
 
         const tc = await prisma.testCase.findUnique({
             where: { id },
@@ -41,22 +46,28 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
         });
         if (!tc) throw AppError.notFound('TestCase');
 
-        // Find ReviewTask + latest comment
+        // Find ReviewTask
         const reviewTask = await prisma.reviewTask.findFirst({
             where: { artifactType: 'TEST_CASE', artifactId: id },
-            include: {
-                comments: { orderBy: { createdAt: 'desc' }, take: 1 },
-            },
         });
-
-        if (!reviewTask || reviewTask.comments.length === 0) {
-            throw AppError.unprocessableEntity('No review comment found. Add a review comment before requesting rework.');
+        if (!reviewTask) {
+            throw AppError.unprocessableEntity('No review task found for this test case.');
         }
 
-        const latestComment = reviewTask.comments[0].content;
+        // Fetch latest NEEDS_REWORK decision from DecisionHistory (scoped correctly)
+        const latestNeedsReworkDecision = await prisma.decisionHistory.findFirst({
+            where: { reviewTaskId: reviewTask.id, decision: 'NEEDS_REWORK' },
+            orderBy: { createdAt: 'desc' },
+        });
+
+        if (!latestNeedsReworkDecision || !latestNeedsReworkDecision.reason) {
+            throw AppError.unprocessableEntity('No NEEDS_REWORK comment found. Submit a "Needs Rework" review with a comment first.');
+        }
+
+        const needsReworkComment = latestNeedsReworkDecision.reason;
         const provider = getAIProvider();
 
-        const prompt = `Rework this test case based on the reviewer feedback below. Preserve correct parts; change only what the feedback requests.
+        let prompt = `Rework this test case based on the reviewer feedback below. Preserve correct parts; change only what the feedback requests.
 
 CURRENT TEST CASE:
 Code: ${tc.code}
@@ -70,10 +81,12 @@ Priority: ${tc.priority}
 
 ${tc.scenario ? `LINKED SCENARIO:\nCode: ${tc.scenario.code}\nTitle: ${tc.scenario.title}\nDescription: ${tc.scenario.description}` : ''}
 
-REVIEWER FEEDBACK:
-${latestComment}
+REVIEWER FEEDBACK (MANDATORY — must address):
+${needsReworkComment}`;
 
-${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions}` : ''}`;
+        if (extraInstructions) {
+            prompt += `\n\nADDITIONAL INSTRUCTIONS (take priority if conflicting with reviewer feedback):\n${extraInstructions}`;
+        }
 
         const reworked = await provider.generateStructuredOutput(
             prompt,
@@ -84,7 +97,6 @@ ${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions
         );
 
         const updated = await prisma.$transaction(async (tx) => {
-            // 1. Save current content as version
             await tx.testCaseVersion.create({
                 data: {
                     testCaseId: id,
@@ -93,7 +105,6 @@ ${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions
                 },
             });
 
-            // 2. Update with reworked content + status back to IN_REVIEW
             const result = await tx.testCase.update({
                 where: { id },
                 data: {
@@ -112,16 +123,14 @@ ${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions
                 },
             });
 
-            // 3. Record decision
             await tx.decisionHistory.create({
                 data: {
                     reviewTaskId: reviewTask.id,
                     decision: 'REWORK_REQUESTED',
-                    reason: latestComment,
+                    reason: needsReworkComment,
                 },
             });
 
-            // 4. Update review task status
             await tx.reviewTask.update({
                 where: { id: reviewTask.id },
                 data: { status: 'IN_REVIEW' },
@@ -130,7 +139,7 @@ ${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions
             return result;
         });
 
-        return successResponse({ testCase: updated });
+        return successResponse({ testCase: updated, latestNeedsReworkComment: needsReworkComment });
     } catch (error) {
         return errorResponse(error);
     }

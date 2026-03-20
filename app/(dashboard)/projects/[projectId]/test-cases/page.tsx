@@ -2,8 +2,21 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
-import { TestTube2, Sparkles, CheckCircle2, XCircle, RotateCcw, Loader2, Tag, X, Pencil, Trash2, Save, Plus, AlertCircle } from 'lucide-react';
+import {
+    TestTube2, Sparkles, CheckCircle2, XCircle, RotateCcw, Loader2,
+    Tag, X, Pencil, Trash2, Save, Plus, AlertCircle, GripVertical, MessageSquare
+} from 'lucide-react';
+import {
+    DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors,
+    type DragEndEvent
+} from '@dnd-kit/core';
+import {
+    arrayMove, SortableContext, sortableKeyboardCoordinates,
+    useSortable, verticalListSortingStrategy
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 
+// ─── Types ──────────────────────────────────────────────────
 interface TestStep { stepNumber: number; action: string; testData: string; expectedResult: string; }
 
 interface TestCase {
@@ -34,6 +47,31 @@ const priorityBadge = (p: string) => {
     }
 };
 
+// ─── Sortable Step Row ──────────────────────────────────────
+function SortableTestStepRow({ step, idx, onUpdate, onRemove }: {
+    step: TestStep; idx: number;
+    onUpdate: (idx: number, field: keyof TestStep, value: string) => void;
+    onRemove: (idx: number) => void;
+}) {
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: `step-${idx}` });
+    const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 };
+
+    return (
+        <div ref={setNodeRef} style={style} className="flex gap-2 text-sm bg-secondary/30 p-3 rounded-lg">
+            <button type="button" {...attributes} {...listeners} className="cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground shrink-0 mt-1">
+                <GripVertical className="w-4 h-4" />
+            </button>
+            <span className="w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center text-xs font-bold shrink-0">{step.stepNumber}</span>
+            <div className="flex-1 space-y-2">
+                <input value={step.action} onChange={e => onUpdate(idx, 'action', e.target.value)} placeholder="Action" className="w-full bg-background border border-border rounded px-2 py-1 text-sm outline-none focus:border-blue-500" />
+                <input value={step.testData} onChange={e => onUpdate(idx, 'testData', e.target.value)} placeholder="Test Data" className="w-full bg-background border border-border rounded px-2 py-1 text-xs outline-none focus:border-blue-500" />
+                <input value={step.expectedResult} onChange={e => onUpdate(idx, 'expectedResult', e.target.value)} placeholder="Expected Result" className="w-full bg-background border border-border rounded px-2 py-1 text-xs outline-none focus:border-blue-500" />
+                <button onClick={() => onRemove(idx)} className="text-xs text-red-400 hover:text-red-300">Remove step</button>
+            </div>
+        </div>
+    );
+}
+
 export default function TestCasesPage() {
     const { projectId } = useParams() as { projectId: string };
     const [testCases, setTestCases] = useState<TestCase[]>([]);
@@ -52,13 +90,27 @@ export default function TestCasesPage() {
 
     // Drawer edit state
     const [drawerEditing, setDrawerEditing] = useState(false);
-    const [drawerFields, setDrawerFields] = useState<{ description: string; preconditions: string; steps: TestStep[]; expectedResult: string }>({ description: '', preconditions: '', steps: [], expectedResult: '' });
+    const [drawerFields, setDrawerFields] = useState<{
+        description: string; preconditions: string; steps: TestStep[];
+        expectedResult: string; tags: string[];
+    }>({ description: '', preconditions: '', steps: [], expectedResult: '', tags: [] });
 
     // Review
     const [reviewing, setReviewing] = useState(false);
     const [reviewComment, setReviewComment] = useState('');
+    const [latestNeedsReworkComment, setLatestNeedsReworkComment] = useState<string | null>(null);
+
+    // Rework
     const [reworking, setReworking] = useState(false);
+    const [extraInstructions, setExtraInstructions] = useState('');
+
     const [saving, setSaving] = useState(false);
+
+    // dnd-kit sensors
+    const sensors = useSensors(
+        useSensor(PointerSensor),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+    );
 
     const fetchTestCases = useCallback(async () => {
         try {
@@ -77,7 +129,7 @@ export default function TestCasesPage() {
 
     useEffect(() => { fetchTestCases(); }, [fetchTestCases]);
 
-    // ─── Generate ──────────────────────────────────────────
+    // ─── Generate (merge by code) ──────────────────────────
     const handleGenerate = async () => {
         setGenerating(true);
         setError(null);
@@ -90,6 +142,15 @@ export default function TestCasesPage() {
             const data = await res.json();
             if (data.success) {
                 setGenMessage(data.data.message);
+                // Merge by code (Map) to prevent visual duplicates
+                const newTCs: TestCase[] = data.data.testCases || [];
+                setTestCases(prev => {
+                    const byCode = new Map<string, TestCase>();
+                    for (const tc of prev) byCode.set(tc.code, tc);
+                    for (const tc of newTCs) byCode.set(tc.code, tc);
+                    return Array.from(byCode.values());
+                });
+                // Also do full refresh to ensure consistency
                 await fetchTestCases();
             } else {
                 setError(data.error?.message || 'Failed to generate test cases.');
@@ -124,17 +185,17 @@ export default function TestCasesPage() {
             if (data.success) {
                 setTestCases(prev => prev.map(tc => tc.id === editingId ? data.data.testCase : tc));
                 setEditingId(null);
-            } else {
-                setError(data.error?.message || 'Save failed');
-            }
+            } else { setError(data.error?.message || 'Save failed'); }
         } catch { setError('Network error during save.'); }
         finally { setSaving(false); }
     };
 
-    const toggleTag = (tag: string) => {
+    const toggleInlineTag = (tag: string) => {
         setEditFields(prev => ({
             ...prev,
-            tags: prev.tags.includes(tag) ? prev.tags.filter(t => t !== tag) : [...prev.tags, tag],
+            tags: prev.tags.some(t => t.toLowerCase() === tag.toLowerCase())
+                ? prev.tags.filter(t => t.toLowerCase() !== tag.toLowerCase())
+                : [...prev.tags, tag],
         }));
     };
 
@@ -148,9 +209,7 @@ export default function TestCasesPage() {
             if (data.success) {
                 setTestCases(prev => prev.filter(tc => tc.id !== id));
                 if (selected?.id === id) { setDrawerOpen(false); setSelected(null); }
-            } else {
-                setError(data.error?.message || 'Delete failed');
-            }
+            } else { setError(data.error?.message || 'Delete failed'); }
         } catch { setError('Network error during delete.'); }
     };
 
@@ -160,6 +219,8 @@ export default function TestCasesPage() {
         setDrawerOpen(true);
         setDrawerEditing(false);
         setReviewComment('');
+        setExtraInstructions('');
+        setLatestNeedsReworkComment(null);
     };
 
     const closeDrawer = () => {
@@ -174,8 +235,9 @@ export default function TestCasesPage() {
         setDrawerFields({
             description: selected.description,
             preconditions: selected.preconditions || '',
-            steps: [...selected.steps],
+            steps: selected.steps.map(s => ({ ...s })),
             expectedResult: selected.expectedResult,
+            tags: [...selected.tags],
         });
     };
 
@@ -183,9 +245,11 @@ export default function TestCasesPage() {
         if (!selected) return;
         setSaving(true);
         try {
+            // Recompute step numbers deterministically
+            const normalizedSteps = drawerFields.steps.map((s, i) => ({ ...s, stepNumber: i + 1 }));
             const res = await fetch(`/api/v1/test-cases/${selected.id}`, {
                 method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(drawerFields),
+                body: JSON.stringify({ ...drawerFields, steps: normalizedSteps }),
             });
             const data = await res.json();
             if (data.success) {
@@ -198,7 +262,7 @@ export default function TestCasesPage() {
         finally { setSaving(false); }
     };
 
-    const updateStep = (idx: number, field: keyof TestStep, value: string | number) => {
+    const updateStep = (idx: number, field: keyof TestStep, value: string) => {
         setDrawerFields(prev => ({
             ...prev,
             steps: prev.steps.map((s, i) => i === idx ? { ...s, [field]: value } : s),
@@ -219,19 +283,42 @@ export default function TestCasesPage() {
         }));
     };
 
+    const handleDragEnd = (event: DragEndEvent) => {
+        const { active, over } = event;
+        if (!over || active.id === over.id) return;
+        const oldIdx = drawerFields.steps.findIndex((_, i) => `step-${i}` === active.id);
+        const newIdx = drawerFields.steps.findIndex((_, i) => `step-${i}` === over.id);
+        if (oldIdx === -1 || newIdx === -1) return;
+        setDrawerFields(prev => ({
+            ...prev,
+            steps: arrayMove(prev.steps, oldIdx, newIdx).map((s, i) => ({ ...s, stepNumber: i + 1 })),
+        }));
+    };
+
+    const toggleDrawerTag = (tag: string) => {
+        setDrawerFields(prev => ({
+            ...prev,
+            tags: prev.tags.some(t => t.toLowerCase() === tag.toLowerCase())
+                ? prev.tags.filter(t => t.toLowerCase() !== tag.toLowerCase())
+                : [...prev.tags, tag],
+        }));
+    };
+
     // ─── Review + Rework ──────────────────────────────────
     const handleReview = async (id: string, status: string) => {
         setReviewing(true);
         try {
             const res = await fetch(`/api/v1/test-cases/${id}/review`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status, comment: reviewComment }),
+                body: JSON.stringify({ status, comment: reviewComment || undefined }),
             });
             const data = await res.json();
             if (data.success) {
                 await fetchTestCases();
                 if (selected?.id === id) {
                     setSelected(prev => prev ? { ...prev, status } : null);
+                    // Update latestNeedsReworkComment from response
+                    setLatestNeedsReworkComment(data.data.latestNeedsReworkComment || null);
                 }
                 setReviewComment('');
             }
@@ -244,14 +331,15 @@ export default function TestCasesPage() {
         try {
             const res = await fetch(`/api/v1/test-cases/${selected.id}/rework`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({}),
+                body: JSON.stringify({ extraInstructions: extraInstructions || undefined }),
             });
             const data = await res.json();
             if (data.success) {
                 const updated = data.data.testCase;
                 setTestCases(prev => prev.map(tc => tc.id === selected.id ? updated : tc));
                 setSelected(updated);
-                setReviewComment('');
+                setLatestNeedsReworkComment(data.data.latestNeedsReworkComment || null);
+                setExtraInstructions('');
             } else {
                 setError(data.error?.message || 'Rework failed');
             }
@@ -356,7 +444,7 @@ export default function TestCasesPage() {
                                         {editingId === tc.id ? (
                                             <div className="flex gap-1 flex-wrap" onClick={e => e.stopPropagation()}>
                                                 {KNOWN_TAGS.map(tag => (
-                                                    <button key={tag} onClick={() => toggleTag(tag)} className={`px-2 py-0.5 rounded-full text-xs transition-colors ${editFields.tags.includes(tag) ? 'bg-blue-500/30 text-blue-300 border border-blue-500/40' : 'bg-secondary/50 text-muted-foreground border border-transparent hover:border-border'}`}>
+                                                    <button key={tag} onClick={() => toggleInlineTag(tag)} className={`px-2 py-0.5 rounded-full text-xs transition-colors ${editFields.tags.some(t => t.toLowerCase() === tag.toLowerCase()) ? 'bg-blue-500/30 text-blue-300 border border-blue-500/40' : 'bg-secondary/50 text-muted-foreground border border-transparent hover:border-border'}`}>
                                                         {tag}
                                                     </button>
                                                 ))}
@@ -474,32 +562,35 @@ export default function TestCasesPage() {
                             {/* Steps */}
                             <div>
                                 <h4 className="text-sm font-medium mb-3">Test Steps</h4>
-                                <div className="space-y-2">
-                                    {(drawerEditing ? drawerFields.steps : selected.steps).map((step, idx) => (
-                                        <div key={idx} className="flex gap-3 text-sm bg-secondary/30 p-3 rounded-lg">
-                                            <span className="w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center text-xs font-bold shrink-0">{step.stepNumber}</span>
-                                            {drawerEditing ? (
-                                                <div className="flex-1 space-y-2">
-                                                    <input value={step.action} onChange={e => updateStep(idx, 'action', e.target.value)} placeholder="Action" className="w-full bg-background border border-border rounded px-2 py-1 text-sm outline-none focus:border-blue-500" />
-                                                    <input value={step.testData} onChange={e => updateStep(idx, 'testData', e.target.value)} placeholder="Test Data" className="w-full bg-background border border-border rounded px-2 py-1 text-xs outline-none focus:border-blue-500" />
-                                                    <input value={step.expectedResult} onChange={e => updateStep(idx, 'expectedResult', e.target.value)} placeholder="Expected Result" className="w-full bg-background border border-border rounded px-2 py-1 text-xs outline-none focus:border-blue-500" />
-                                                    <button onClick={() => removeStep(idx)} className="text-xs text-red-400 hover:text-red-300">Remove step</button>
-                                                </div>
-                                            ) : (
+                                {drawerEditing ? (
+                                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                                        <SortableContext items={drawerFields.steps.map((_, i) => `step-${i}`)} strategy={verticalListSortingStrategy}>
+                                            <div className="space-y-2">
+                                                {drawerFields.steps.map((step, idx) => (
+                                                    <SortableTestStepRow key={`step-${idx}`} step={step} idx={idx} onUpdate={updateStep} onRemove={removeStep} />
+                                                ))}
+                                            </div>
+                                        </SortableContext>
+                                    </DndContext>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {selected.steps.map((step, idx) => (
+                                            <div key={idx} className="flex gap-3 text-sm bg-secondary/30 p-3 rounded-lg">
+                                                <span className="w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center text-xs font-bold shrink-0">{step.stepNumber}</span>
                                                 <div className="flex-1">
                                                     <p>{step.action}</p>
                                                     {step.testData && <p className="text-xs text-muted-foreground mt-1">Data: <code className="bg-background px-1 rounded">{step.testData}</code></p>}
                                                     <p className="text-xs text-emerald-400 mt-1">Expected: {step.expectedResult}</p>
                                                 </div>
-                                            )}
-                                        </div>
-                                    ))}
-                                    {drawerEditing && (
-                                        <button onClick={addStep} className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 mt-2">
-                                            <Plus className="w-3 h-3" /> Add step
-                                        </button>
-                                    )}
-                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                {drawerEditing && (
+                                    <button onClick={addStep} className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 mt-3">
+                                        <Plus className="w-3 h-3" /> Add step
+                                    </button>
+                                )}
                             </div>
 
                             {/* Expected Result */}
@@ -515,13 +606,30 @@ export default function TestCasesPage() {
                             {/* Tags */}
                             <div>
                                 <h4 className="text-sm font-medium text-muted-foreground mb-2">Tags</h4>
-                                <div className="flex gap-1.5 flex-wrap">
-                                    {selected.tags.map(t => (
-                                        <span key={t} className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary text-xs text-muted-foreground">
-                                            <Tag className="w-3 h-3" />{t}
-                                        </span>
-                                    ))}
-                                </div>
+                                {drawerEditing ? (
+                                    <div className="flex gap-1.5 flex-wrap">
+                                        {KNOWN_TAGS.map(tag => (
+                                            <button
+                                                key={tag}
+                                                onClick={() => toggleDrawerTag(tag)}
+                                                className={`px-2.5 py-1 rounded-full text-xs transition-colors ${drawerFields.tags.some(t => t.toLowerCase() === tag.toLowerCase())
+                                                    ? 'bg-blue-500/30 text-blue-300 border border-blue-500/40'
+                                                    : 'bg-secondary/50 text-muted-foreground border border-transparent hover:border-border'
+                                                }`}
+                                            >
+                                                {tag}
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="flex gap-1.5 flex-wrap">
+                                        {selected.tags.length > 0 ? selected.tags.map(t => (
+                                            <span key={t} className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary text-xs text-muted-foreground">
+                                                <Tag className="w-3 h-3" />{t}
+                                            </span>
+                                        )) : <span className="text-xs text-muted-foreground">No tags</span>}
+                                    </div>
+                                )}
                             </div>
 
                             {/* Drawer Edit Save/Cancel */}
@@ -548,14 +656,48 @@ export default function TestCasesPage() {
                                 </div>
                             )}
 
-                            {/* Review Actions */}
+                            {/* ─── Rework Comment Display ──────────────── */}
+                            {(latestNeedsReworkComment || selected.status === 'NEEDS_REWORK') && (
+                                <div className="pt-4 border-t border-border">
+                                    <h4 className="flex items-center gap-2 text-sm font-medium mb-2">
+                                        <MessageSquare className="w-4 h-4 text-amber-400" />
+                                        Rework Comment
+                                    </h4>
+                                    <p className="text-sm p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300">
+                                        {latestNeedsReworkComment || 'Loading...'}
+                                    </p>
+
+                                    {/* Extra Instructions */}
+                                    <div className="mt-3">
+                                        <label className="text-xs text-muted-foreground mb-1 block">Extra AI Instructions (optional)</label>
+                                        <textarea
+                                            value={extraInstructions}
+                                            onChange={e => setExtraInstructions(e.target.value)}
+                                            placeholder="Additional guidance for regeneration..."
+                                            className="w-full px-3 py-2 rounded-lg bg-background border border-border focus:border-purple-500 outline-none text-sm resize-none"
+                                            rows={2}
+                                        />
+                                    </div>
+                                    <button
+                                        onClick={handleRework}
+                                        disabled={reworking || !latestNeedsReworkComment}
+                                        className="mt-2 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/20 text-xs font-medium hover:bg-purple-600/30 transition-colors disabled:opacity-50"
+                                        title={!latestNeedsReworkComment ? 'Submit a Needs Rework review first' : 'AI will regenerate using reviewer feedback'}
+                                    >
+                                        {reworking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                                        Rework (AI Regenerate)
+                                    </button>
+                                </div>
+                            )}
+
+                            {/* ─── Review Actions ──────────────────────── */}
                             {!drawerEditing && (
                                 <div className="pt-4 mt-6 border-t border-border">
                                     <h4 className="text-sm font-medium mb-3">Review Actions</h4>
                                     <textarea
                                         value={reviewComment}
                                         onChange={e => setReviewComment(e.target.value)}
-                                        placeholder="Add review comments (required for Rework)..."
+                                        placeholder="Add review comments (required for Needs Rework)..."
                                         className="w-full px-4 py-2.5 rounded-lg bg-background border border-border focus:border-blue-500 outline-none text-sm resize-none mb-3"
                                         rows={3}
                                     />
@@ -568,9 +710,6 @@ export default function TestCasesPage() {
                                         </button>
                                         <button onClick={() => handleReview(selected.id, 'NEEDS_REWORK')} disabled={reviewing || !reviewComment.trim()} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600/20 text-amber-400 border border-amber-500/20 text-xs font-medium hover:bg-amber-600/30 transition-colors disabled:opacity-50">
                                             <RotateCcw className="w-3.5 h-3.5" /> Needs Rework
-                                        </button>
-                                        <button onClick={handleRework} disabled={reworking || !reviewComment.trim()} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/20 text-xs font-medium hover:bg-purple-600/30 transition-colors disabled:opacity-50" title={!reviewComment.trim() ? 'Add a review comment first' : 'AI will regenerate using your feedback'}>
-                                            {reworking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Rework (AI Regenerate)
                                         </button>
                                     </div>
                                 </div>

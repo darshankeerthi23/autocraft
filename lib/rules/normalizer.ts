@@ -74,3 +74,25 @@ export function normalizeDOUJson(douJson: DOUJson, options: NormalizerOptions = 
 
     return normalized;
 }
+
+/**
+ * Basic normalization for raw intake content.
+ * Cleans whitespace, trims, and returns structured output.
+ */
+export function normalizeContent(rawContent: string, sourceType: string): { content: string; metadata: { sourceType: string; originalLength: number; normalizedLength: number; normalizedAt: string } } {
+    const content = rawContent
+        .replace(/\r\n/g, '\n')
+        .replace(/\t/g, '    ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+
+    return {
+        content,
+        metadata: {
+            sourceType,
+            originalLength: rawContent.length,
+            normalizedLength: content.length,
+            normalizedAt: new Date().toISOString(),
+        },
+    };
+}

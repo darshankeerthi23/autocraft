@@ -2,7 +2,6 @@ import { NextRequest } from 'next/server';
 import prisma from '@/lib/db';
 import { requireAuth } from '@/lib/auth/jwt';
 import { getAIProvider } from '@/lib/ai';
-import { GeneratedScenarioSchema } from '@/lib/ai/provider';
 import { successResponse, errorResponse } from '@/lib/utils/api-response';
 import { AppError } from '@/lib/errors/app-error';
 import { z } from 'zod';
@@ -23,14 +22,20 @@ const ReworkScenarioResponseSchema = z.object({
     }),
 });
 
+const ReworkRequestSchema = z.object({
+    extraInstructions: z.string().optional(),
+});
+
 /**
  * POST /api/v1/scenarios/:id/rework
- * Regenerate scenario content using latest review comment.
+ * Regenerate scenario content using latest NEEDS_REWORK decision comment.
  */
 export async function POST(req: NextRequest, { params }: RouteParams) {
     try {
         await requireAuth();
         const { id } = await params;
+        const body = await req.json();
+        const { extraInstructions } = ReworkRequestSchema.parse(body);
 
         const scenario = await prisma.scenario.findUnique({
             where: { id },
@@ -38,19 +43,28 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
         });
         if (!scenario) throw AppError.notFound('Scenario');
 
+        // Find ReviewTask
         const reviewTask = await prisma.reviewTask.findFirst({
             where: { artifactType: 'SCENARIO', artifactId: id },
-            include: { comments: { orderBy: { createdAt: 'desc' }, take: 1 } },
         });
-
-        if (!reviewTask || reviewTask.comments.length === 0) {
-            throw AppError.unprocessableEntity('No review comment found. Add a review comment before requesting rework.');
+        if (!reviewTask) {
+            throw AppError.unprocessableEntity('No review task found for this scenario.');
         }
 
-        const latestComment = reviewTask.comments[0].content;
+        // Fetch latest NEEDS_REWORK decision from DecisionHistory (scoped correctly)
+        const latestNeedsReworkDecision = await prisma.decisionHistory.findFirst({
+            where: { reviewTaskId: reviewTask.id, decision: 'NEEDS_REWORK' },
+            orderBy: { createdAt: 'desc' },
+        });
+
+        if (!latestNeedsReworkDecision || !latestNeedsReworkDecision.reason) {
+            throw AppError.unprocessableEntity('No NEEDS_REWORK comment found. Submit a "Needs Rework" review with a comment first.');
+        }
+
+        const needsReworkComment = latestNeedsReworkDecision.reason;
         const provider = getAIProvider();
 
-        const prompt = `Rework this test scenario based on the reviewer feedback below. Preserve correct parts; change only what the feedback requests.
+        let prompt = `Rework this test scenario based on the reviewer feedback below. Preserve correct parts; change only what the feedback requests.
 
 CURRENT SCENARIO:
 Code: ${scenario.code}
@@ -62,10 +76,12 @@ Tags: ${JSON.stringify(scenario.tags)}
 
 ${scenario.requirement ? `LINKED REQUIREMENT:\nCode: ${scenario.requirement.code}\nTitle: ${scenario.requirement.title}\nDescription: ${scenario.requirement.description}` : ''}
 
-REVIEWER FEEDBACK:
-${latestComment}
+REVIEWER FEEDBACK (MANDATORY — must address):
+${needsReworkComment}`;
 
-${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions}` : ''}`;
+        if (extraInstructions) {
+            prompt += `\n\nADDITIONAL INSTRUCTIONS (take priority if conflicting with reviewer feedback):\n${extraInstructions}`;
+        }
 
         const reworked = await provider.generateStructuredOutput(
             prompt,
@@ -89,10 +105,13 @@ ${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions
                     status: 'IN_REVIEW',
                     version: { increment: 1 },
                 },
+                include: {
+                    requirement: { select: { id: true, code: true, title: true } },
+                },
             });
 
             await tx.decisionHistory.create({
-                data: { reviewTaskId: reviewTask.id, decision: 'REWORK_REQUESTED', reason: latestComment },
+                data: { reviewTaskId: reviewTask.id, decision: 'REWORK_REQUESTED', reason: needsReworkComment },
             });
 
             await tx.reviewTask.update({ where: { id: reviewTask.id }, data: { status: 'IN_REVIEW' } });
@@ -100,7 +119,7 @@ ${reviewTask.instructions ? `ADDITIONAL INSTRUCTIONS:\n${reviewTask.instructions
             return result;
         });
 
-        return successResponse({ scenario: updated });
+        return successResponse({ scenario: updated, latestNeedsReworkComment: needsReworkComment });
     } catch (error) {
         return errorResponse(error);
     }
